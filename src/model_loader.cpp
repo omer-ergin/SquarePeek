@@ -564,6 +564,69 @@ double EstimateShellVolume(const std::vector<float>& tris, size_t count, const d
     }
 }
 
+// Vertex-clustering decimation: vertices are snapped to a grid of cell size h (each cell keeps its first vertex);
+// triangles that collapse or repeat are dropped. Unlike keeping every Nth triangle, the surface stays closed
+// (no stripes/holes). Returns <= budget triangles (9 floats each), or empty if no grid fits (caller falls back).
+std::vector<float> ClusterDecimate(const std::vector<float>& tris, size_t count, const double mn[3], double area,
+                                   size_t budget) {
+    // A finely tessellated surface of area A touches ~A/h² cells, ~2 triangles per cell.
+    double cell = std::sqrt(2.0 * area / (0.7 * static_cast<double>(budget)));
+    if (!(cell > 0.0) || !std::isfinite(cell)) return {};
+    std::vector<float> best;
+    bool overflowed = false;
+    for (int attempt = 0; attempt < 5; ++attempt) {
+        std::vector<float> outTris;
+        bool overflow = false;
+        try {
+            VertexWelder cells(budget / 2 + 16);
+            VertexWelder faces(budget + 16);
+            std::vector<float> rep;   // first vertex of each cell
+            const auto id = [&](const float* p) {
+                const uint32_t i = cells.Insert(WeldKey{static_cast<int64_t>(std::floor((p[0] - mn[0]) / cell)),
+                                                        static_cast<int64_t>(std::floor((p[1] - mn[1]) / cell)),
+                                                        static_cast<int64_t>(std::floor((p[2] - mn[2]) / cell))});
+                if (i * size_t{3} == rep.size()) rep.insert(rep.end(), p, p + 3);
+                return i;
+            };
+            for (size_t t = 0; t < count && !overflow; ++t) {
+                const float* tri = &tris[t * 9];
+                const uint32_t a = id(tri), b = id(tri + 3), c = id(tri + 6);
+                if (a == b || b == c || a == c) continue;
+                const uint32_t lo = std::min({a, b, c}), hi = std::max({a, b, c});
+                const int64_t mid = static_cast<int64_t>(a) + b + c - lo - hi;
+                // Winding bit: the two faces of a wall thinner than a cell both stay (else overhang colour flips).
+                const int64_t winding = ((a > b) + (b > c) + (a > c)) & 1;
+                const size_t before = faces.Size();
+                faces.Insert(WeldKey{lo, mid * 2 + winding, hi});
+                if (faces.Size() == before) continue;   // same three cells, same winding, already emitted
+                const float* p[3] = {&rep[a * size_t{3}], &rep[b * size_t{3}], &rep[c * size_t{3}]};
+                const double ux = p[1][0] - p[0][0], uy = p[1][1] - p[0][1], uz = p[1][2] - p[0][2];
+                const double vx = p[2][0] - p[0][0], vy = p[2][1] - p[0][1], vz = p[2][2] - p[0][2];
+                const double nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+                if (std::sqrt(nx * nx + ny * ny + nz * nz) < 1e-12) continue;
+                for (const float* v : p) outTris.insert(outTris.end(), v, v + 3);
+                overflow = outTris.size() / 9 > budget;
+            }
+        } catch (const WeldBudgetExceeded&) {
+            return best;
+        } catch (const std::bad_alloc&) {
+            return best;   // empty -> caller keeps every Nth triangle instead of failing the load
+        }
+        const size_t kept = outTris.size() / 9;
+        if (overflow) {
+            if (!best.empty()) return best;   // a finer grid already fit
+            overflowed = true;
+            cell *= 1.5;
+            continue;
+        }
+        best.swap(outTris);
+        // Far below budget (e.g. large flat faces inflated the area estimate): refine once the grid is too coarse.
+        if (overflowed || kept * 3 > budget || kept == 0) return best;
+        cell *= std::max(0.25, std::sqrt(static_cast<double>(kept) / (0.7 * static_cast<double>(budget))));
+    }
+    return best;
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------------------------
@@ -704,11 +767,19 @@ bool BuildMeshFromTriangles(std::vector<float>& raw, ModelFormat format, uint32_
                                                 volume >= 0 ? 1.0 : -1.0, deadline);
     }
 
-    // 6. Decimation. (Bounded linearly and by the triangle limits; time is not polled here: even if edge
+    // 6. Decimation. (At most 5 linear passes over the triangles; time is not polled here: even if edge
     //    analysis used up the time, the ready geometry is shown.)
     size_t step = 1;
-    if (maxTriangles > 0 && count > maxTriangles) step = (count + maxTriangles - 1) / maxTriangles;
-    out.decimated = step > 1;
+    if (maxTriangles > 0 && count > maxTriangles) {
+        std::vector<float> clustered = ClusterDecimate(raw, count, mn, out.surfaceAreaMm2, maxTriangles);
+        if (!clustered.empty()) {
+            raw.swap(clustered);
+            count = raw.size() / 9;
+        } else {
+            step = (count + maxTriangles - 1) / maxTriangles;   // fallback: every Nth triangle
+        }
+        out.decimated = true;
+    }
     const size_t drawn = (count + step - 1) / step;
 
     // 7. Vertices: scene = original - sceneOffset; face normal.
@@ -974,6 +1045,52 @@ bool ModelMassSelfTest(std::wstring& report) {
         wchar_t line[200];
         swprintf_s(line, L"%s %s: %.2f g (expected %.2f..%.2f, solid %.2f g)\r\n", pass ? L"OK" : L"FAIL", c.name,
                    grams, c.minGrams, c.maxGrams, built ? MeshSolidMassGrams(mesh) : -1.0);
+        report += line;
+    }
+
+    // Decimation keeps the surface closed: a fine r=10 sphere (160K triangles) under a 20K budget must keep its
+    // volume (every-Nth decimation would leave ~1/8 of the shell and a meaningless volume).
+    {
+        constexpr int kRings = 200, kSegments = 400;
+        constexpr double kPi = 3.14159265358979323846;
+        const auto point = [](int i, int j, double p[3]) {
+            const double th = kPi * i / kRings, ph = 2 * kPi * j / kSegments;
+            p[0] = 10 * std::sin(th) * std::cos(ph);
+            p[1] = 10 * std::sin(th) * std::sin(ph);
+            p[2] = 10 * std::cos(th);
+        };
+        std::vector<float> raw;
+        for (int i = 0; i < kRings; ++i) {
+            for (int j = 0; j < kSegments; ++j) {
+                double a[3], b[3], c[3], d[3];
+                point(i, j, a);
+                point(i + 1, j, b);
+                point(i + 1, j + 1, c);
+                point(i, j + 1, d);
+                for (const double* v : {a, b, c, a, c, d})
+                    for (int k = 0; k < 3; ++k) raw.push_back(static_cast<float>(v[k]));
+            }
+        }
+        Mesh mesh;
+        std::wstring error;
+        const bool built = BuildMeshFromTriangles(raw, ModelFormat::Stl, 20000, kModelLoadSkipTopology |
+                                                  kModelLoadSkipFeatureEdges, mesh, error, LoadDeadline(0));
+        double volume = 0.0;
+        for (size_t t = 0; built && t < mesh.triangleCount; ++t) {
+            const float* a = &mesh.vertices[t * 18];
+            const float* b = a + 6;
+            const float* c = a + 12;
+            volume += (a[0] * (static_cast<double>(b[1]) * c[2] - static_cast<double>(b[2]) * c[1]) +
+                       a[1] * (static_cast<double>(b[2]) * c[0] - static_cast<double>(b[0]) * c[2]) +
+                       a[2] * (static_cast<double>(b[0]) * c[1] - static_cast<double>(b[1]) * c[0])) / 6.0;
+        }
+        const double expected = 4.0 / 3.0 * kPi * 1000.0;
+        const bool pass = built && mesh.decimated && mesh.triangleCount <= 20000 && mesh.triangleCount >= 2000 &&
+                          std::fabs(std::fabs(volume) - expected) < 0.03 * expected;
+        ok = ok && pass;
+        wchar_t line[200];
+        swprintf_s(line, L"%s decimated sphere: %u triangles, %.0f mm³ (expected <= 20000, %.0f mm³ ±3%%)\r\n",
+                   pass ? L"OK" : L"FAIL", mesh.triangleCount, std::fabs(volume), expected);
         report += line;
     }
     return ok;

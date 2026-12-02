@@ -145,7 +145,8 @@ bool IsSupportedModelExtension(const wchar_t* fileNameOrExt);
 
 // Decodes an in-memory file. Returns true on success; on failure false, with a TURKISH message in `error`.
 //   fileNameOrExtHint : may be null (file opened from a stream) -> content magic is used.
-//   maxTriangles      : draw budget; 0 = unlimited. If exceeded, every Nth triangle is kept (stats are full).
+//   maxTriangles      : draw budget; 0 = unlimited. If exceeded, the mesh is simplified by vertex clustering
+//                       (fallback: every Nth triangle). Stats are full.
 //   flags             : ModelLoadFlags.
 //   loadBudgetMs      : time budget (kPreviewLoadBudgetMs / kThumbnailLoadBudgetMs); 0 = unlimited.
 // Thread safety: reentrant; no global state. For 3MF, COM should be initialized on the calling thread
