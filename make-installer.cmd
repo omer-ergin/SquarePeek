@@ -21,4 +21,4 @@ if not exist "dist" mkdir "dist"
 "%NSIS%" /V3 /DSOURCE_DIR="%~dp0build\bin\Release" /DOUT_DIR="%~dp0dist" "%~dp0installer\STLPreview.nsi"
 if errorlevel 1 exit /b 1
 
-echo Installer: dist\SquarePeek-Setup-1.1.0.exe
+echo Installer: dist\SquarePeek-Setup-1.1.1.exe

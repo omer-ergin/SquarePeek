@@ -22,7 +22,7 @@ approximate print weight. Works alongside Creality Print, OrcaSlicer, Bambu Stud
 
 ## Install
 
-Download `SquarePeek-Setup-1.1.0.exe` from [Releases](../../releases) and run it (one UAC prompt).
+Download `SquarePeek-Setup-1.1.1.exe` from [Releases](../../releases) and run it (one UAC prompt).
 
 - The installer is unsigned, so SmartScreen may warn: **More info → Run anyway**.
 - The first preview after installing can take a few seconds while Windows Defender scans the new files.

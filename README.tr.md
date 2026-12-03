@@ -21,7 +21,7 @@ Parçanın gerçek boyutunu bir bakışta görün: model, ölçüleri ve tahmini
 
 ## Kurulum
 
-[Releases](../../releases) sayfasından `SquarePeek-Setup-1.1.0.exe` indirip çalıştırın (bir kez UAC onayı).
+[Releases](../../releases) sayfasından `SquarePeek-Setup-1.1.1.exe` indirip çalıştırın (bir kez UAC onayı).
 
 - Kurulum imzasızdır; SmartScreen uyarırsa **Ek bilgi → Yine de çalıştır**.
 - Kurulumdan sonraki ilk önizleme, Windows Defender yeni dosyaları tararken birkaç saniye sürebilir.

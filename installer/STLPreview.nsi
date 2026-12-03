@@ -9,7 +9,7 @@
 
 !define APP_NAME "SquarePeek"
 !ifndef APP_VERSION
-  !define APP_VERSION "1.1.0"
+  !define APP_VERSION "1.1.1"
 !endif
 !define APP_PUBLISHER "STLPreview"
 !define APP_KEY "Software\STLPreview"
@@ -155,6 +155,9 @@ Section "Install" SecInstall
   SetOutPath "$INSTDIR"
 
   DetailPrint "$(DetCopying)"
+  ; Upgrade: a running preview process keeps the old DLL loaded until it exits. Explorer restarts it on demand.
+  nsExec::Exec '"$SYSDIR\taskkill.exe" /f /im prevhost.exe'
+  Pop $0
   Delete /REBOOTOK "$INSTDIR\*.old-*"
   !insertmacro MoveAsideAndDelete "$INSTDIR" "STLPreview.dll"
   ; The preview host from before 1.1.0 is no longer used (the process is not killed; if locked, deleted on reboot).
